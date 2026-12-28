@@ -64,11 +64,12 @@ contract TimeLockMerkleDropH16 is ReentrancyGuard {
     }
 
     /// @notice Records the first successful caller per index. The proof binds neither caller nor index.
+    /// @dev An empty proof is refused: it would accept the public MERKLE_ROOT itself as a leaf.
     function claim(uint256 index, bytes32 leaf, bytes32[] calldata proof) external {
         if (block.timestamp < UNLOCK_AT) revert NotYetUnlocked();
         if (block.timestamp >= EXPIRES_AT) revert DropExpired();
         if (_claimed.get(index)) revert AlreadyClaimed();
-        if (!verifyLeaf(leaf, proof)) revert InvalidProof();
+        if (proof.length == 0 || !verifyLeaf(leaf, proof)) revert InvalidProof();
 
         // EXPIRES_AT bounds all successful claim times to uint64.
         uint64 claimedAt = uint64(block.timestamp);

@@ -37,7 +37,7 @@ contract VaultHandler is DropFixture {
             firstCaller = caller;
         }
         vm.prank(caller);
-        drop.claim(16, ROOT, new bytes32[](0));
+        drop.claim(16, _leaf(), _path());
     }
 
     function sweep(bool asOwner) external {

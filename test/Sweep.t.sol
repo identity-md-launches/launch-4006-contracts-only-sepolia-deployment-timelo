@@ -35,7 +35,7 @@ contract SweepTest is DropTestBase {
 
         vm.warp(CLOSE - 1);
         vm.prank(ALICE);
-        drop.claim(7, ROOT, new bytes32[](0));
+        drop.claim(7, _leaf(), _path());
         assert(ALICE.balance == 0);
         vm.expectRevert(TimeLockMerkleDropH16.NotYetExpired.selector);
         vm.prank(OWNER);
@@ -55,7 +55,7 @@ contract SweepTest is DropTestBase {
     function testCreatorAndClaimantCannotSweep() public {
         vm.warp(OPEN);
         vm.prank(ALICE);
-        drop.claim(0, ROOT, new bytes32[](0));
+        drop.claim(0, _leaf(), _path());
         _deposit(1 ether);
         vm.warp(CLOSE);
         vm.expectRevert(TimeLockMerkleDropH16.NotOwner.selector);

@@ -2,7 +2,10 @@
 src = "src"
 test = "test"
 libs = ["lib"]
-remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "forge-std/=lib/forge-std/src/",
+]
 solc = "0.8.26"
 evm_version = "cancun"
 optimizer = true

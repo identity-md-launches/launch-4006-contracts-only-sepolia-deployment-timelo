@@ -9,7 +9,9 @@ contract ClaimsTest is DropTestBase {
         uint8 indexed dropHour, uint256 indexed index, address indexed claimant, bytes32 leaf, uint64 claimedAt
     );
 
-    function testLaunchParametersAndEmptyRecord() public view {
+    function testLaunchParametersAndEmptyRecord() public {
+        assert(drop.MERKLE_ROOT() == _treeRoot());
+        drop = new TimeLockMerkleDropH16();
         assert(drop.DROP_HOUR() == 16);
         assert(drop.UNLOCK_AT() == OPEN);
         assert(drop.EXPIRES_AT() == CLOSE);
@@ -40,23 +42,22 @@ contract ClaimsTest is DropTestBase {
     function testOneSecondBeforeUnlockRevertsEvenWithValidProof() public {
         vm.warp(OPEN - 1);
         assert(!drop.isWindowOpen());
-        assert(drop.verifyLeaf(ROOT, new bytes32[](0)));
+        assert(drop.verifyLeaf(_leaf(), _path()));
         vm.expectRevert(TimeLockMerkleDropH16.NotYetUnlocked.selector);
-        drop.claim(0, ROOT, new bytes32[](0));
+        drop.claim(0, _leaf(), _path());
         vm.expectRevert(TimeLockMerkleDropH16.NotYetUnlocked.selector);
         drop.claim(0, bytes32(0), new bytes32[](0));
         _assertRecord(0, address(0), 0);
     }
 
-    // The pinned input gives no sibling path. OpenZeppelin folds an empty path to the leaf itself.
     function _checkClaim(uint64 timestamp, uint256 index, address caller) private {
         vm.warp(timestamp);
         assert(drop.isWindowOpen());
         _assertRecord(index, address(0), 0);
         vm.expectEmit(true, true, true, true, address(drop));
-        emit DropClaimed(16, index, caller, ROOT, timestamp);
+        emit DropClaimed(16, index, caller, _leaf(), timestamp);
         vm.prank(caller);
-        drop.claim(index, ROOT, new bytes32[](0));
+        drop.claim(index, _leaf(), _path());
         _assertRecord(index, caller, timestamp);
         assert(drop.totalSupply() == 0);
     }
@@ -74,7 +75,7 @@ contract ClaimsTest is DropTestBase {
         vm.warp(OPEN + 1);
         vm.expectRevert(TimeLockMerkleDropH16.AlreadyClaimed.selector);
         vm.prank(ALICE);
-        drop.claim(7, ROOT, new bytes32[](0));
+        drop.claim(7, _leaf(), _path());
         vm.expectRevert(TimeLockMerkleDropH16.AlreadyClaimed.selector);
         vm.prank(BOB);
         drop.claim(7, bytes32(0), new bytes32[](0));
@@ -85,9 +86,9 @@ contract ClaimsTest is DropTestBase {
         _checkClaim(CLOSE - 1, 1, ALICE);
         vm.warp(CLOSE);
         assert(!drop.isWindowOpen());
-        assert(drop.verifyLeaf(ROOT, new bytes32[](0)));
+        assert(drop.verifyLeaf(_leaf(), _path()));
         vm.expectRevert(TimeLockMerkleDropH16.DropExpired.selector);
-        drop.claim(2, ROOT, new bytes32[](0));
+        drop.claim(2, _leaf(), _path());
         vm.expectRevert(TimeLockMerkleDropH16.DropExpired.selector);
         drop.claim(1, bytes32(0), new bytes32[](0));
         _assertRecord(1, ALICE, CLOSE - 1);
@@ -96,16 +97,62 @@ contract ClaimsTest is DropTestBase {
 
     function testInvalidLeafAndExtraSiblingLeaveIndexAvailable() public {
         vm.warp(OPEN);
-        bytes32 wrongLeaf = ROOT ^ bytes32(uint256(1));
-        assert(!drop.verifyLeaf(wrongLeaf, new bytes32[](0)));
+        bytes32 wrongLeaf = _leaf() ^ bytes32(uint256(1));
+        assert(!drop.verifyLeaf(wrongLeaf, _path()));
         vm.expectRevert(TimeLockMerkleDropH16.InvalidProof.selector);
-        drop.claim(16, wrongLeaf, new bytes32[](0));
-        bytes32[] memory proof = new bytes32[](1);
-        proof[0] = keccak256("extra sibling");
-        assert(!drop.verifyLeaf(ROOT, proof));
+        drop.claim(16, wrongLeaf, _path());
+
+        bytes32[] memory altered = _path();
+        altered[1] ^= bytes32(uint256(1));
+        assert(!drop.verifyLeaf(_leaf(), altered));
         vm.expectRevert(TimeLockMerkleDropH16.InvalidProof.selector);
-        drop.claim(16, ROOT, proof);
+        drop.claim(16, _leaf(), altered);
+
+        bytes32[] memory extra = new bytes32[](3);
+        extra[0] = _path()[0];
+        extra[1] = _path()[1];
+        extra[2] = keccak256("extra sibling");
+        assert(!drop.verifyLeaf(_leaf(), extra));
+        vm.expectRevert(TimeLockMerkleDropH16.InvalidProof.selector);
+        drop.claim(16, _leaf(), extra);
         _checkClaim(OPEN + 1, 16, ALICE);
+    }
+
+    function testEveryLeafOfTheTreeClaimsWithItsPath() public {
+        vm.warp(OPEN);
+        for (uint256 i = 0; i < 4; ++i) {
+            address caller = address(uint160(0x1000 + i));
+            assert(drop.verifyLeaf(_leafAt(i), _pathFor(i)));
+            vm.prank(caller);
+            drop.claim(i, _leafAt(i), _pathFor(i));
+            (address claimant, bytes32 leaf, uint64 claimedAt) = drop.claimRecord(i);
+            assert(claimant == caller && leaf == _leafAt(i) && claimedAt == OPEN);
+        }
+    }
+
+    /// @dev Review finding b4d0fd28: the public root with an empty proof must not claim.
+    function testLaunchRootWithEmptyProofIsRejected() public {
+        TimeLockMerkleDropH16 launch = new TimeLockMerkleDropH16();
+        vm.warp(OPEN);
+        // verifyLeaf keeps the specified OpenZeppelin predicate; claim() refuses the degenerate input.
+        assert(launch.verifyLeaf(ROOT, new bytes32[](0)));
+        vm.expectRevert(TimeLockMerkleDropH16.InvalidProof.selector);
+        vm.prank(address(0xBAD));
+        launch.claim(0, ROOT, new bytes32[](0));
+        assert(!launch.isClaimed(0));
+
+        vm.expectRevert(TimeLockMerkleDropH16.InvalidProof.selector);
+        drop.claim(0, _treeRoot(), new bytes32[](0));
+        vm.expectRevert(TimeLockMerkleDropH16.InvalidProof.selector);
+        drop.claim(0, _leaf(), new bytes32[](0));
+        _assertRecord(0, address(0), 0);
+    }
+
+    function testFuzzEmptyProofNeverClaims(uint256 index, bytes32 leaf, uint32 secondsIn) public {
+        vm.warp(OPEN + (secondsIn % 1 days));
+        vm.expectRevert(TimeLockMerkleDropH16.InvalidProof.selector);
+        drop.claim(index, leaf, new bytes32[](0));
+        assert(!drop.isClaimed(index));
     }
 
     function testSameProofAcrossBitmapBoundaryAndDifferentCallers() public {
@@ -126,18 +173,18 @@ contract ClaimsTest is DropTestBase {
         _assertRecord(index ^ 1, BOB, timestamp);
         _assertRecord(index ^ 257, address(0), 0);
         vm.expectRevert(TimeLockMerkleDropH16.AlreadyClaimed.selector);
-        drop.claim(index, ROOT, new bytes32[](0));
+        drop.claim(index, _leaf(), _path());
     }
 
     function testFuzzOutsideWindow(uint64 secondsOut, uint256 index) public {
         vm.warp(secondsOut % OPEN);
         assert(!drop.isWindowOpen());
         vm.expectRevert(TimeLockMerkleDropH16.NotYetUnlocked.selector);
-        drop.claim(index, ROOT, new bytes32[](0));
+        drop.claim(index, _leaf(), _path());
         vm.warp(uint256(CLOSE) + secondsOut);
         assert(!drop.isWindowOpen());
         vm.expectRevert(TimeLockMerkleDropH16.DropExpired.selector);
-        drop.claim(index, ROOT, new bytes32[](0));
+        drop.claim(index, _leaf(), _path());
         _assertRecord(index, address(0), 0);
     }
 }

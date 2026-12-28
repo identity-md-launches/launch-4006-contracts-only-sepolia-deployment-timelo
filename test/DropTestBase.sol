@@ -23,6 +23,62 @@ abstract contract DropFixture {
 
     TimeLockMerkleDropH16 internal drop;
 
+    // Synthetic four-leaf tree. The brief gives only the launch root, so success paths run on a
+    // copy of the shipped creation code whose root literal is replaced by this tree's root.
+    function _leafAt(uint256 i) internal pure returns (bytes32) {
+        return keccak256(bytes.concat(keccak256(abi.encode(i, address(uint160(0x1000 + i))))));
+    }
+
+    function _hashPair(bytes32 a, bytes32 b) internal pure returns (bytes32) {
+        return a < b ? keccak256(abi.encode(a, b)) : keccak256(abi.encode(b, a));
+    }
+
+    function _treeRoot() internal pure returns (bytes32) {
+        return _hashPair(_hashPair(_leafAt(0), _leafAt(1)), _hashPair(_leafAt(2), _leafAt(3)));
+    }
+
+    /// @dev Sibling path for leaf i (0..3) in the synthetic tree.
+    function _pathFor(uint256 i) internal pure returns (bytes32[] memory proof) {
+        proof = new bytes32[](2);
+        proof[0] = _leafAt(i ^ 1);
+        proof[1] = i < 2 ? _hashPair(_leafAt(2), _leafAt(3)) : _hashPair(_leafAt(0), _leafAt(1));
+    }
+
+    function _leaf() internal pure returns (bytes32) {
+        return _leafAt(0);
+    }
+
+    function _path() internal pure returns (bytes32[] memory) {
+        return _pathFor(0);
+    }
+
+    /// @dev Deploys the shipped creation code with every MERKLE_ROOT literal replaced by `newRoot`.
+    function _deployWithRoot(bytes32 newRoot) internal returns (TimeLockMerkleDropH16 deployed) {
+        bytes memory code = type(TimeLockMerkleDropH16).creationCode;
+        uint256 replaced;
+        for (uint256 i = 0; i + 32 <= code.length; ++i) {
+            bytes32 word;
+            assembly {
+                word := mload(add(add(code, 32), i))
+            }
+            if (word == ROOT) {
+                assembly {
+                    mstore(add(add(code, 32), i), newRoot)
+                }
+                ++replaced;
+                i += 31;
+            }
+        }
+        require(replaced > 0, "root literal not found");
+        address addr;
+        assembly {
+            addr := create(0, add(code, 32), mload(code))
+        }
+        require(addr != address(0), "patched deploy failed");
+        deployed = TimeLockMerkleDropH16(payable(addr));
+        require(deployed.MERKLE_ROOT() == newRoot, "root not substituted");
+    }
+
     function _deposit(uint256 amount) internal {
         vm.deal(address(this), amount);
         (bool ok,) = address(drop).call{value: amount}("");
@@ -32,14 +88,14 @@ abstract contract DropFixture {
 
 abstract contract DropTestBase is DropFixture {
     function setUp() public virtual {
-        drop = new TimeLockMerkleDropH16();
+        drop = _deployWithRoot(_treeRoot());
     }
 
     function _assertRecord(uint256 index, address account, uint64 when) internal view {
         (address claimant, bytes32 leaf, uint64 claimedAt) = drop.claimRecord(index);
         assert(drop.isClaimed(index) == (when != 0));
         assert(claimant == account);
-        assert(leaf == (when == 0 ? bytes32(0) : ROOT));
+        assert(leaf == (when == 0 ? bytes32(0) : _leaf()));
         assert(claimedAt == when);
     }
 }
