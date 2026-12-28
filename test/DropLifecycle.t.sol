@@ -21,25 +21,25 @@ contract DropLifecycleTest is DropTestBase {
         _expectUnknownSelector(abi.encodeWithSignature("upgradeToAndCall(address,bytes)", address(this), bytes("")));
 
         assert(drop.owner() == OWNER && drop.totalSupply() == 0);
-        assert(drop.MERKLE_ROOT() == ROOT && drop.isWindowOpen());
+        assert(drop.MERKLE_ROOT() == _treeRoot() && drop.isWindowOpen());
         vm.prank(ALICE);
-        drop.claim(0, ROOT, new bytes32[](0));
+        drop.claim(0, _leaf(), _path());
         _assertRecord(0, ALICE, OPEN);
     }
 
     function testDeploymentAtZeroAndBeyondUint64() public {
         vm.warp(0);
-        drop = new TimeLockMerkleDropH16();
+        drop = _deployWithRoot(_treeRoot());
         assert(!drop.isWindowOpen());
         vm.expectRevert(TimeLockMerkleDropH16.NotYetUnlocked.selector);
-        drop.claim(0, ROOT, new bytes32[](0));
+        drop.claim(0, _leaf(), _path());
 
         // Narrowing the timestamp before enforcing the deadline would reopen the vault here.
         vm.warp((uint256(1) << 64) + OPEN);
-        drop = new TimeLockMerkleDropH16();
+        drop = _deployWithRoot(_treeRoot());
         assert(!drop.isWindowOpen());
         vm.expectRevert(TimeLockMerkleDropH16.DropExpired.selector);
-        drop.claim(0, ROOT, new bytes32[](0));
+        drop.claim(0, _leaf(), _path());
         _assertRecord(0, address(0), 0);
         _deposit(1 wei);
         vm.prank(OWNER);
@@ -47,26 +47,26 @@ contract DropLifecycleTest is DropTestBase {
         assert(BOB.balance == 1 wei);
 
         vm.warp(type(uint256).max);
-        drop = new TimeLockMerkleDropH16();
+        drop = _deployWithRoot(_treeRoot());
         assert(drop.owner() == OWNER && !drop.isWindowOpen());
         vm.expectRevert(TimeLockMerkleDropH16.DropExpired.selector);
-        drop.claim(0, ROOT, new bytes32[](0));
+        drop.claim(0, _leaf(), _path());
     }
 
     function testClaimAttributionAndSweepAuthorityUseImmediateCaller() public {
         _deposit(1 ether);
-        bytes32[] memory proof = new bytes32[](0);
+        bytes32[] memory proof = _path();
         uint256 index = 1 << 255;
 
         vm.warp(OPEN - 1);
         vm.expectRevert(TimeLockMerkleDropH16.NotYetUnlocked.selector);
         vm.prank(OWNER);
-        drop.claim(index, ROOT, proof);
+        drop.claim(index, _leaf(), proof);
 
         vm.warp(OPEN);
         vm.recordLogs();
         vm.prank(ALICE, OWNER);
-        drop.claim(index, ROOT, proof);
+        drop.claim(index, _leaf(), proof);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assert(logs.length == 1 && logs[0].emitter == address(drop));
         bytes32[] memory topics = logs[0].topics;
@@ -74,13 +74,13 @@ contract DropLifecycleTest is DropTestBase {
         assert(topics[0] == keccak256("DropClaimed(uint8,uint256,address,bytes32,uint64)"));
         assert(uint256(topics[1]) == 16 && uint256(topics[2]) == index);
         assert(topics[3] == bytes32(uint256(uint160(ALICE))));
-        assert(keccak256(logs[0].data) == keccak256(abi.encode(ROOT, OPEN)));
+        assert(keccak256(logs[0].data) == keccak256(abi.encode(_leaf(), OPEN)));
         _assertRecord(index, ALICE, OPEN);
 
         vm.warp(CLOSE - 1);
         vm.expectRevert(TimeLockMerkleDropH16.AlreadyClaimed.selector);
         vm.prank(OWNER);
-        drop.claim(index, ROOT, proof);
+        drop.claim(index, _leaf(), proof);
         vm.expectRevert(TimeLockMerkleDropH16.NotYetExpired.selector);
         vm.prank(OWNER);
         drop.sweepAfterExpiry(BOB);
@@ -88,7 +88,7 @@ contract DropLifecycleTest is DropTestBase {
         vm.warp(CLOSE);
         vm.expectRevert(TimeLockMerkleDropH16.DropExpired.selector);
         vm.prank(OWNER);
-        drop.claim(index, ROOT, proof);
+        drop.claim(index, _leaf(), proof);
         vm.expectRevert(TimeLockMerkleDropH16.NotOwner.selector);
         vm.prank(ALICE, OWNER);
         drop.sweepAfterExpiry(BOB);
@@ -105,12 +105,12 @@ contract DropLifecycleTest is DropTestBase {
         vm.deal(ALICE, 1 wei);
         vm.warp(CLOSE - 1);
         vm.prank(ALICE);
-        (bool claimed,) = address(drop).call{value: 1 wei}(abi.encodeCall(drop.claim, (0, ROOT, new bytes32[](0))));
+        (bool claimed,) = address(drop).call{value: 1 wei}(abi.encodeCall(drop.claim, (0, _leaf(), _path())));
         assert(!claimed && ALICE.balance == 1 wei);
         _assertRecord(0, address(0), 0);
 
         vm.prank(ALICE);
-        drop.claim(0, ROOT, new bytes32[](0));
+        drop.claim(0, _leaf(), _path());
         assert(address(drop).balance == 2 ether && ALICE.balance == 1 wei);
         vm.warp(CLOSE);
         vm.deal(OWNER, 1 wei);

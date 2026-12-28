@@ -19,14 +19,14 @@ contract SweepReceiver {
 contract DropWalletGasTest is WalletGas {
     function testWalletGasForFirstClaimAndPopulatedBitmapWord() public {
         vm.warp(OPEN);
-        bytes32[] memory proof = new bytes32[](0);
-        assertSameAtWalletGas(ALICE, address(drop), abi.encodeCall(drop.claim, (0, ROOT, proof)));
+        bytes32[] memory proof = _path();
+        assertSameAtWalletGas(ALICE, address(drop), abi.encodeCall(drop.claim, (0, _leaf(), proof)));
         _assertRecord(0, address(0), 0);
 
         vm.prank(ALICE);
-        drop.claim(0, ROOT, proof);
+        drop.claim(0, _leaf(), proof);
         vm.warp(CLOSE - 1);
-        assertSameAtWalletGas(BOB, address(drop), abi.encodeCall(drop.claim, (255, ROOT, proof)));
+        assertSameAtWalletGas(BOB, address(drop), abi.encodeCall(drop.claim, (255, _leaf(), proof)));
         _assertRecord(0, ALICE, OPEN);
         _assertRecord(255, address(0), 0);
     }

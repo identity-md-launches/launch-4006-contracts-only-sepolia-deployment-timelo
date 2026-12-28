@@ -27,10 +27,19 @@ contract DropSequenceHandler is VaultHandler {
         else vm.warp(block.timestamp + 1 days);
     }
 
-    function compete(uint8 choice, bool asOwner, bool valid) external {
+    function compete(uint8 choice, bool asOwner, uint8 kind) external {
         uint256 position = choice % indices.length;
         address caller = asOwner ? OWNER : ALICE;
-        bytes32 leaf = valid ? ROOT : bytes32(0);
+        bool valid = kind % 4 < 2;
+        bytes32 leaf = _leaf();
+        bytes32[] memory proof = _path();
+        if (kind % 4 == 2) {
+            leaf = bytes32(0);
+        } else if (!valid) {
+            // The root satisfies the raw Merkle predicate with no siblings, but must never claim.
+            leaf = _treeRoot();
+            proof = new bytes32[](0);
+        }
 
         bytes4 expectedError;
         if (block.timestamp < OPEN) expectedError = TimeLockMerkleDropH16.NotYetUnlocked.selector;
@@ -40,7 +49,7 @@ contract DropSequenceHandler is VaultHandler {
 
         if (expectedError != 0) vm.expectRevert(expectedError);
         vm.prank(caller);
-        drop.claim(indices[position], leaf, new bytes32[](0));
+        drop.claim(indices[position], leaf, proof);
         if (expectedError == 0) first[position] = FirstClaim(caller, uint64(block.timestamp));
     }
 
